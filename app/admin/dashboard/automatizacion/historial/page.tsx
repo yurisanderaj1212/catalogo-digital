@@ -288,24 +288,32 @@ export default function HistorialPage() {
     }
   };
 
-  // Helper reutilizable: dada una lista de {tienda_id, producto_id}, llama al bot
+  // Helper reutilizable: dada una lista de {tienda_id, producto_id, grupoJids?}, llama al bot
   const republicarLista = async (
-    items: { tienda_id: string; producto_id: string }[],
+    items: { tienda_id: string; producto_id: string; grupoJids?: string[] }[],
     setRepublicando: (v: boolean) => void,
   ) => {
-    const porTienda = new Map<string, Set<string>>();
-    for (const item of items) {
-      if (!porTienda.has(item.tienda_id)) porTienda.set(item.tienda_id, new Set());
-      porTienda.get(item.tienda_id)!.add(item.producto_id);
-    }
+    // Agrupar por tienda — pero también agrupar los grupoJids por producto dentro de la tienda
+    // Si distintos productos de la misma tienda tienen distintos grupos fallidos,
+    // hay que hacer una call por cada producto individualmente
+    const porProductoTienda = items.map(item => ({
+      tiendaId: item.tienda_id,
+      productoIds: [item.producto_id],
+      grupoJids: item.grupoJids,
+    }));
+
     setRepublicando(true);
     try {
       let totalProductos = 0;
-      for (const [tiendaId, productoIds] of porTienda) {
-        const res = await fetch(`${BOT_URL}/api/republicar/${tiendaId}`, {
+      for (const item of porProductoTienda) {
+        const body: Record<string, unknown> = { productoIds: item.productoIds };
+        if (item.grupoJids && item.grupoJids.length > 0) {
+          body.grupoJids = item.grupoJids;
+        }
+        const res = await fetch(`${BOT_URL}/api/republicar/${item.tiendaId}`, {
           method: 'POST',
           headers: { 'x-bot-secret': BOT_SECRET, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ productoIds: Array.from(productoIds) }),
+          body: JSON.stringify(body),
         });
         const data = await res.json();
         if (!data.ok) throw new Error(data.error || 'Error en el bot');
@@ -323,9 +331,14 @@ export default function HistorialPage() {
 
   const ejecutarRepublicarFallos = async () => {
     if (seleccionadosFallos.size === 0) return;
+    // Pasar grupos_fallidos para que el bot solo publique en los grupos que fallaron
     const items = fallosReales
       .filter(f => seleccionadosFallos.has(f.key))
-      .map(f => ({ tienda_id: f.tienda_id, producto_id: f.producto_id }));
+      .map(f => ({
+        tienda_id: f.tienda_id,
+        producto_id: f.producto_id,
+        grupoJids: f.grupos_fallidos,
+      }));
     await republicarLista(items, setRepublicandoFallos);
     setSeleccionadosFallos(new Set());
     setContadorFallos(prev => Math.max(0, prev - items.length));
@@ -333,9 +346,14 @@ export default function HistorialPage() {
 
   const ejecutarRepublicarAdvertencias = async () => {
     if (seleccionadosAdvertencia.size === 0) return;
+    // Para advertencias también pasamos los grupos específicos con advertencia
     const items = advertenciasAgrupadas
       .filter(a => seleccionadosAdvertencia.has(a.key))
-      .map(a => ({ tienda_id: a.tienda_id, producto_id: a.producto_id }));
+      .map(a => ({
+        tienda_id: a.tienda_id,
+        producto_id: a.producto_id,
+        grupoJids: a.grupos_con_advertencia,
+      }));
     await republicarLista(items, setRepublicandoAdvertencia);
     setSeleccionadosAdvertencia(new Set());
   };
