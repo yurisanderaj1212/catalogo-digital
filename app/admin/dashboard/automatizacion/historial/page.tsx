@@ -293,32 +293,50 @@ export default function HistorialPage() {
     items: { tienda_id: string; producto_id: string; grupoJids?: string[] }[],
     setRepublicando: (v: boolean) => void,
   ) => {
-    // Agrupar por tienda — pero también agrupar los grupoJids por producto dentro de la tienda
-    // Si distintos productos de la misma tienda tienen distintos grupos fallidos,
-    // hay que hacer una call por cada producto individualmente
-    const porProductoTienda = items.map(item => ({
-      tiendaId: item.tienda_id,
-      productoIds: [item.producto_id],
-      grupoJids: item.grupoJids,
-    }));
+    // Agrupar por tienda + conjunto de grupos (misma tienda + mismos grupos → una sola llamada)
+    // Clave: tiendaId + JSON.stringify(grupoJids ordenados)
+    const mapaLlamadas = new Map<string, {
+      tiendaId: string;
+      productoIds: string[];
+      grupoJids?: string[];
+    }>();
+
+    for (const item of items) {
+      const gruposKey = item.grupoJids
+        ? [...item.grupoJids].sort().join(',')
+        : '__todos__';
+      const clave = `${item.tienda_id}::${gruposKey}`;
+
+      if (!mapaLlamadas.has(clave)) {
+        mapaLlamadas.set(clave, {
+          tiendaId: item.tienda_id,
+          productoIds: [],
+          grupoJids: item.grupoJids,
+        });
+      }
+      mapaLlamadas.get(clave)!.productoIds.push(item.producto_id);
+    }
 
     setRepublicando(true);
     try {
-      let totalProductos = 0;
-      for (const item of porProductoTienda) {
-        const body: Record<string, unknown> = { productoIds: item.productoIds };
-        if (item.grupoJids && item.grupoJids.length > 0) {
-          body.grupoJids = item.grupoJids;
+      // Lanzar todas las llamadas en paralelo
+      const llamadas = Array.from(mapaLlamadas.values()).map(async (llamada) => {
+        const body: Record<string, unknown> = { productoIds: llamada.productoIds };
+        if (llamada.grupoJids && llamada.grupoJids.length > 0) {
+          body.grupoJids = llamada.grupoJids;
         }
-        const res = await fetch(`${BOT_URL}/api/republicar/${item.tiendaId}`, {
+        const res = await fetch(`${BOT_URL}/api/republicar/${llamada.tiendaId}`, {
           method: 'POST',
           headers: { 'x-bot-secret': BOT_SECRET, 'Content-Type': 'application/json' },
           body: JSON.stringify(body),
         });
         const data = await res.json();
         if (!data.ok) throw new Error(data.error || 'Error en el bot');
-        totalProductos += data.productos ?? 0;
-      }
+        return data.productos ?? 0;
+      });
+
+      const resultados = await Promise.all(llamadas);
+      const totalProductos = resultados.reduce((a, b) => a + b, 0);
       setMensajeOp(`✅ ${totalProductos} producto(s) encolados para republicar`);
       setTimeout(() => setMensajeOp(''), 5000);
     } catch (err: any) {
