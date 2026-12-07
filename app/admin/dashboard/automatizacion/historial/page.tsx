@@ -204,6 +204,11 @@ export default function HistorialPage() {
         }
         mapaFallos.get(clave)!.grupos_fallidos.push(f.grupo_jid);
       }
+      // Deduplicar grupos_fallidos — el mismo grupo puede aparecer múltiples veces
+      // si el producto falló en varios ciclos distintos
+      for (const fallo of mapaFallos.values()) {
+        fallo.grupos_fallidos = [...new Set(fallo.grupos_fallidos)];
+      }
       const listaFallos = Array.from(mapaFallos.values()).sort((a, b) =>
         a.tienda_nombre.localeCompare(b.tienda_nombre) || a.producto_nombre.localeCompare(b.producto_nombre)
       );
@@ -244,6 +249,10 @@ export default function HistorialPage() {
           });
         }
         mapaAdv.get(clave)!.grupos_con_advertencia.push(e.grupo_jid);
+      }
+      // Deduplicar grupos_con_advertencia igual que grupos_fallidos
+      for (const adv of mapaAdv.values()) {
+        adv.grupos_con_advertencia = [...new Set(adv.grupos_con_advertencia)];
       }
       const listaAdv = Array.from(mapaAdv.values()).sort((a, b) =>
         a.tienda_nombre.localeCompare(b.tienda_nombre) || a.producto_nombre.localeCompare(b.producto_nombre)
